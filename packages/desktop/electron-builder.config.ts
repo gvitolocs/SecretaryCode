@@ -238,11 +238,11 @@ const getBase = (appId: string): Configuration => {
         }),
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         // The recorder helper runs as a child of the app, so macOS asks for (and lists) these
-        // permissions under Secretary Code.
+        // permissions under Secretary.
         NSMicrophoneUsageDescription:
-          "Secretary Code records your microphone as a separate track so Lucina can tell your voice apart in meeting transcripts.",
+          "Secretary records your microphone as a separate track so Lucina can tell your voice apart in meeting transcripts.",
         NSScreenCaptureUsageDescription:
-          "Secretary Code records the meeting app, window or screen you choose so Lucina can transcribe it.",
+          "Secretary records the meeting app, window or screen you choose so Lucina can transcribe it.",
       },
       hardenedRuntime: true,
       gatekeeperAssess: false,
@@ -258,7 +258,7 @@ const getBase = (appId: string): Configuration => {
       target: ["dmg", "zip"],
     },
     protocols: {
-      name: "Secretary Code",
+      name: "Secretary",
       schemes: ["secretary-code"],
     },
     win: {
@@ -306,8 +306,8 @@ export function getConfig() {
       return {
         ...base,
         appId,
-        productName: "Secretary Code Dev",
-        protocols: { name: "Secretary Code Dev", schemes: ["secretary-code"] },
+        productName: "Secretary Dev",
+        protocols: { name: "Secretary Dev", schemes: ["secretary-code"] },
         deb: { fpm: [metainfoFpm(appId)] },
         rpm: { packageName: "opencode-dev", fpm: [rpmNoBuildIdLinksFpm, metainfoFpm(appId)] },
       }
@@ -317,8 +317,8 @@ export function getConfig() {
       return {
         ...base,
         appId,
-        productName: "Secretary Code Beta",
-        protocols: { name: "Secretary Code Beta", schemes: ["secretary-code"] },
+        productName: "Secretary Beta",
+        protocols: { name: "Secretary Beta", schemes: ["secretary-code"] },
         // This fork is updated from its own source builds.
         publish: null,
         deb: { fpm: [metainfoFpm(appId)] },
@@ -330,8 +330,8 @@ export function getConfig() {
       return {
         ...base,
         appId,
-        productName: "Secretary Code",
-        protocols: { name: "Secretary Code", schemes: ["secretary-code"] },
+        productName: "Secretary",
+        protocols: { name: "Secretary", schemes: ["secretary-code"] },
         // This fork is updated from its own source builds.
         publish: null,
         deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },
