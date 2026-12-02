@@ -4,7 +4,7 @@ import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
-import { APP_ID, APP_NAME } from "../constants"
+import { APP_ID, APP_NAME, KEYCHAIN_NAME } from "../constants"
 
 const testOnboarding = process.env.OPENCODE_TEST_ONBOARDING === "1"
 
@@ -20,8 +20,10 @@ export function configureApplication() {
 
   process.env.OPENCODE_DISABLE_EMBEDDED_WEB_UI = "true"
 
-  app.setName(APP_NAME)
+  app.setName(KEYCHAIN_NAME)
   app.setAppUserModelId(APP_ID)
+  // Otherwise the About panel shows the app.setName value, which is the keychain name rather than the display name.
+  if (process.platform === "darwin") app.setAboutPanelOptions({ applicationName: APP_NAME })
   app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
   const features = app.commandLine.getSwitchValue("enable-features")
   app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)

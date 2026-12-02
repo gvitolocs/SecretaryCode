@@ -15,7 +15,7 @@ const hints = {
 }
 function showError(message) { $('error').textContent = message; $('error').hidden = !message }
 async function request(action, input) {
-  if (!bridge) throw new Error('Coding-agent bridge is unavailable. Rebuild and reopen Secretary Code.')
+  if (!bridge) throw new Error('Coding-agent bridge is unavailable. Rebuild and reopen Secretary.')
   const result = await bridge.request(action, input)
   if (!result.ok) throw new Error(result.error || 'Request failed')
   return result.data

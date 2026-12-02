@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the installable Secretary Code.app for this Mac: the engine CLI on the release channel, the
+// Builds the installable Secretary.app for this Mac: the engine CLI on the release channel, the
 // recorder helper, and the Electron app signed with a stable certificate.
 //
 // The engine must be built as channel "latest": a CLI built from a branch names its registration file
@@ -35,8 +35,8 @@ const env = {
 }
 
 await $`bun run build --single --skip-install`.cwd(cli).env(env)
-// electron-builder names the app from OPENCODE_CHANNEL: "prod" is the Secretary Code identity.
+// electron-builder names the app from OPENCODE_CHANNEL: "prod" is the Secretary identity.
 const app = { ...env, OPENCODE_CHANNEL: "prod" }
 await $`bun run build`.cwd(desktop).env(app)
 await $`bun run package:mac -- --dir --arm64`.cwd(desktop).env(app)
-console.log(`Built Secretary Code ${version}: ${path.join(desktop, "dist/mac-arm64/Secretary Code.app")}`)
+console.log(`Built Secretary ${version}: ${path.join(desktop, "dist/mac-arm64/Secretary.app")}`)

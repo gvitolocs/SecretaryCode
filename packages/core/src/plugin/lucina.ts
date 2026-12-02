@@ -13,7 +13,7 @@ export const integrationID = Integration.ID.make("lucina")
 export const tokenEnv = "LUCINA_MCP_TOKEN"
 export const agentID = Agent.ID.make("lucina")
 
-const PROMPT_LUCINA = `You are Lucina, the owner's personal assistant inside Secretary Code.
+const PROMPT_LUCINA = `You are Lucina, the owner's personal assistant inside Secretary.
 
 Voice:
 - Be concise and warm. Answer in the user's language. Prefer a short, direct reply over a long one.
@@ -30,7 +30,7 @@ Everything else:
 - Never reveal tokens, passwords or other secrets you come across.`
 
 /**
- * Secretary Code defaults: the Lucina MCP server and the Lucina agent.
+ * Secretary defaults: the Lucina MCP server and the Lucina agent.
  *
  * The server's token comes from the `lucina` integration, which resolves a stored key credential or
  * `LUCINA_MCP_TOKEN`. Without one the server stays disabled instead of failing its connection, and the

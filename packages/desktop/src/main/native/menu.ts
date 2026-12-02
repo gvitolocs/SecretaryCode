@@ -11,6 +11,7 @@ import {
 } from "@opencode/app/desktop-menu"
 import { MenuCommandTriggered } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
+import { APP_NAME } from "../constants"
 
 import { runDesktopMenuAction } from "./menu-actions"
 import { nativeT } from "./translations"
@@ -150,7 +151,8 @@ function nativeMenu(menu: DesktopMenu, extra: readonly MenubarEntry[], deps: Dep
 function nativeItem(entry: DesktopMenuEntry, deps: Deps): MenuItemConstructorOptions {
   if (entry.type === "separator") return { type: "separator" }
 
-  if (entry.role) return { role: nativeRole(entry.role), label: entry.labelKey ? nativeT(entry.labelKey) : undefined }
+  if (entry.role)
+    return { role: nativeRole(entry.role), label: entry.labelKey ? nativeT(entry.labelKey) : appRoleLabel(entry.role) }
 
   const item: MenuItemConstructorOptions = {
     label: entry.labelKey ? nativeT(entry.labelKey) : undefined,
@@ -178,6 +180,13 @@ function nativeItem(entry: DesktopMenuEntry, deps: Deps): MenuItemConstructorOpt
   }
 
   return item
+}
+
+function appRoleLabel(role: DesktopMenuRole) {
+  // Electron takes these three labels from app.name, which is the keychain name, not the display name.
+  if (role === "about") return `About ${APP_NAME}`
+  if (role === "hide") return `Hide ${APP_NAME}`
+  if (role === "quit") return `Quit ${APP_NAME}`
 }
 
 function nativeRole(role: DesktopMenuRole) {

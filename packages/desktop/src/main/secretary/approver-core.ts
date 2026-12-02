@@ -28,7 +28,7 @@ export function errorFor(status: number, code: string | undefined): ApproverErro
   return "server"
 }
 
-/** The Touch ID prompt's text ("Secretary Code is trying to approve …"), from the server's copy of the request. */
+/** The Touch ID prompt's text ("Secretary is trying to approve …"), from the server's copy of the request. */
 export function approveReason(summary: string, requester: string) {
   const text = summary.replace(/\s+/g, " ").trim() || "a request"
   return `approve "${text.length > 220 ? text.slice(0, 219) + "…" : text}" for ${requester || "Lucina"}`

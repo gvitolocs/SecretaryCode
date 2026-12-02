@@ -6,8 +6,7 @@ const channel = arg === "dev" || arg === "beta" || arg === "prod" ? arg : resolv
 
 const appId = channel === "prod" ? "app.secretary.code" : `app.secretary.code.${channel}`
 
-const productName =
-  channel === "prod" ? "Secretary Code" : `Secretary Code ${channel.charAt(0).toUpperCase() + channel.slice(1)}`
+const productName = channel === "prod" ? "Secretary" : `Secretary ${channel.charAt(0).toUpperCase() + channel.slice(1)}`
 
 const summary = `Open source AI coding agent${channel !== "prod" ? ` (${channel})` : ""}`
 
@@ -27,7 +26,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 
   <description>
     <p>
-      Secretary Code is an open source agent based on OpenCode that helps you write and run code with any AI model.
+      Secretary is an open source agent based on OpenCode that helps you write and run code with any AI model.
     </p>
   </description>
 

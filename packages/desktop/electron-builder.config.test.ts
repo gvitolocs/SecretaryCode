@@ -13,9 +13,9 @@ import { CLI_BINARIES, nodePtyPackage } from "./scripts/utils"
 const { FileMatcher } = createRequire(import.meta.resolve("electron-builder"))("app-builder-lib/out/fileMatcher")
 
 const channels = [
-  { channel: "dev", appId: "app.secretary.code.dev" },
-  { channel: "beta", appId: "app.secretary.code.beta" },
-  { channel: "prod", appId: "app.secretary.code" },
+  { channel: "dev", appId: "app.secretary.code.dev", productName: "Secretary Dev" },
+  { channel: "beta", appId: "app.secretary.code.beta", productName: "Secretary Beta" },
+  { channel: "prod", appId: "app.secretary.code", productName: "Secretary" },
 ] as const
 
 function load(channel: string, target?: string): Configuration {
@@ -47,10 +47,10 @@ function trimFilter(dir: string, config: Configuration) {
   ]).createFilter()
 }
 
-test.each(channels)("channel identity for $channel", ({ channel, appId }) => {
+test.each(channels)("channel identity for $channel", ({ channel, appId, productName }) => {
   const config = load(channel)
   expect(config.appId).toBe(appId)
-  expect(config.productName).toContain("Secretary Code")
+  expect(config.productName).toBe(productName)
   expect(config.protocols).toEqual({ name: config.productName, schemes: ["secretary-code"] })
   expect(config.publish).toBeFalsy()
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)

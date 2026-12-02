@@ -90,7 +90,7 @@ export function resolveRustProvider(
 ): RustProvider {
   const settings = object(config)
   const selection = modelSelection(settings?.model)
-  if (!selection) throw new LaneError("unsupported_provider", "Select a model in Secretary Code before using the Rust engine: its provider and base URL come from the engine config.")
+  if (!selection) throw new LaneError("unsupported_provider", "Select a model in Secretary before using the Rust engine: its provider and base URL come from the engine config.")
   const providerConfig = object(object(settings?.provider)?.[selection.providerID])
   const protocol = protocolFor(selection.providerID, providerConfig)
   if (!protocol)
