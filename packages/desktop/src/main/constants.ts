@@ -1,21 +1,11 @@
 import { app } from "electron"
+import { CHANNEL, DISPLAY_NAMES, KEYCHAIN_NAMES, type AppChannel } from "./app-names"
 
-type Channel = "local" | "dev" | "beta" | "prod"
-
-const raw = import.meta.env.OPENCODE_CHANNEL
-
-export const CHANNEL: Channel = raw === "local" || raw === "dev" || raw === "beta" || raw === "prod" ? raw : "dev"
+export { CHANNEL }
 
 export const VERSION = app.isPackaged ? app.getVersion() : (process.env.OPENCODE_VERSION ?? app.getVersion())
 
-const appNames: Record<Channel, string> = {
-  local: "Secretary Code Dev",
-  dev: "Secretary Code Dev",
-  beta: "Secretary Code Beta",
-  prod: "Secretary Code",
-}
-
-const appIDs: Record<Channel, string> = {
+const appIDs: Record<AppChannel, string> = {
   local: "app.secretary.code.dev",
   dev: "app.secretary.code.dev",
   beta: "app.secretary.code.beta",
@@ -23,6 +13,9 @@ const appIDs: Record<Channel, string> = {
 }
 
 // Local renderer/server mode keeps the dev application identity.
-export const APP_NAME = app.isPackaged ? appNames[CHANNEL] : "Secretary Code Dev"
+export const APP_NAME = app.isPackaged ? DISPLAY_NAMES[CHANNEL] : "Secretary Dev"
+// Only app.setName takes this: it fixes the name of the Safe Storage keychain item, so unlike the
+// display name it must keep the value the owner's keychain was written with.
+export const KEYCHAIN_NAME = app.isPackaged ? KEYCHAIN_NAMES[CHANNEL] : "Secretary Code Dev"
 
 export const APP_ID = app.isPackaged ? appIDs[CHANNEL] : "app.secretary.code.dev"
