@@ -20,7 +20,7 @@ if (!process.env.OPENCODE_DESKTOP_TEST_ROOT && process.env.OPENCODE_TEST_ONBOARD
       try {
         previous = JSON.parse(readFileSync(source, "utf8"))
       } catch (error) {
-        console.error("Secretary Code could not import provider settings", error instanceof SyntaxError ? "Invalid JSON" : "Read failed")
+        console.error("Secretary could not import provider settings", error instanceof SyntaxError ? "Invalid JSON" : "Read failed")
       }
     }
     writeFileSync(config, JSON.stringify(engineConfig(previous), null, 2), { mode: 0o600 })

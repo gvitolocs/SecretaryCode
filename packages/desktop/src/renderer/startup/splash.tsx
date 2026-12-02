@@ -81,7 +81,7 @@ export function LoadingSplash(props: {
             <div class="mx-auto w-full max-w-[720px]">
               <div class="secretary-startup-brand">
                 <img class="secretary-startup-mark" src={lucinaIcon} alt="" />
-                <div>Secretary Code</div>
+                <div>Secretary</div>
               </div>
             </div>
           </div>

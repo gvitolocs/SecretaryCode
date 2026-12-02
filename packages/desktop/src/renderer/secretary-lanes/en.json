@@ -1,9 +1,9 @@
 {
-  "secretaryName": "Secretary Code · built-in",
-  "secretaryHint": "Runs Secretary Code’s own engine in this project. Sessions are saved in your workspace. External coding CLIs are optional.",
+  "secretaryName": "Secretary · built-in",
+  "secretaryHint": "Runs Secretary’s own engine in this project. Sessions are saved in your workspace. External coding CLIs are optional.",
   "rustHint": "Preview: runs the bundled OpenCode Rust engine on this Mac with the selected OpenAI-compatible or Anthropic model. It runs the project as Claude Code would: CLAUDE.md, settings and permissions, hooks, skills, commands, subagents and MCP servers.",
   "modelLabel": "Model",
   "modelPlaceholder": "Workspace default, or provider/model",
-  "engineUnavailable": "Secretary Code’s bundled engine is unavailable. Rebuild the app or set SECRETARY_ENGINE_PATH to its executable.",
+  "engineUnavailable": "Secretary’s bundled engine is unavailable. Rebuild the app or set SECRETARY_ENGINE_PATH to its executable.",
   "invalidModel": "Use a model in provider/model format."
 }

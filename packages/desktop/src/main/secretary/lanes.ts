@@ -3,7 +3,7 @@ import { posix } from 'node:path'
 import copy from '../../renderer/secretary-lanes/en.json'
 
 export const LANES = [
-  { id: 'secretary', name: 'Secretary Code', location: 'mac', model: 'Workspace selection' },
+  { id: 'secretary', name: 'Secretary', location: 'mac', model: 'Workspace selection' },
   { id: 'rust', name: 'OpenCode Rust (preview)', location: 'mac', model: 'TypeScript engine selection' },
   { id: 'claude', name: 'Claude Code', location: 'mac', model: 'Account default' },
   { id: 'zcode', name: 'ZCode', location: 'nezopt', model: 'Z.AI account default' },
