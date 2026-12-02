@@ -5,7 +5,7 @@
     <key>CFBundleIdentifier</key>
     <string>app.secretary.code.approver</string>
     <key>CFBundleName</key>
-    <string>Secretary Code</string>
+    <string>Secretary</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
     <key>CFBundleVersion</key>
@@ -13,6 +13,6 @@
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSFaceIDUsageDescription</key>
-    <string>Secretary Code asks for Touch ID before it approves a sensitive request for you, like running a command as root.</string>
+    <string>Secretary asks for Touch ID before it approves a sensitive request for you, like running a command as root.</string>
 </dict>
 </plist>
