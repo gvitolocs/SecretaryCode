@@ -6,6 +6,7 @@ import {
   type DesktopNativeBundle,
   type DesktopNativeKey,
 } from "@opencode/app/i18n/desktop-native"
+import { CHANNEL, DISPLAY_NAMES } from "../app-names"
 
 let bundle: DesktopNativeBundle = { locale: "en", messages: { ...DESKTOP_NATIVE_ENGLISH } }
 
@@ -26,7 +27,9 @@ export function setNativeTranslations(next: DesktopNativeBundle) {
 }
 
 export function nativeT(key: DesktopNativeKey, params?: Record<string, string | number>) {
-  return formatDesktopNativeMessage(bundle.messages[key], params).replaceAll("OpenCode", "Secretary Code")
+  // The display name comes from app-names rather than constants: this module is loaded by tests that
+  // cannot import Electron, and unpackaged builds run the dev channel, where the two are the same name.
+  return formatDesktopNativeMessage(bundle.messages[key], params).replaceAll("OpenCode", DISPLAY_NAMES[CHANNEL])
 }
 
 /** The app locale the renderer last pushed. GUI extension catalogs resolve against it. */
