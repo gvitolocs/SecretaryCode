@@ -151,6 +151,10 @@ pub struct RunOptions {
     /// Cooperative abort: checked before each step; a fired abort ends the
     /// turn as `interrupted`.
     pub abort: Arc<AtomicBool>,
+    /// Mid-turn steering queue: drained before every step and appended to the
+    /// conversation as user messages, so a steer arriving during a model call
+    /// still reaches the next one.
+    pub steers: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     /// Permission ruleset evaluated before every tool execution; `deny`
     /// refuses, `ask` calls [`Self::permission_ask`] when present and refuses
     /// otherwise, and the refusal goes back to the model as the tool's error.
@@ -195,6 +199,7 @@ impl Default for RunOptions {
             agent: "build".into(),
             max_steps: None,
             abort: Arc::new(AtomicBool::new(false)),
+            steers: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             permissions: allow_all_permissions(),
             observer: Arc::new(|_| {}),
             permission_ask: None,
@@ -339,6 +344,18 @@ async fn run_turn_inner(
     let outcome = loop {
         if opts.abort.load(Ordering::Relaxed) {
             break Outcome::Interrupted;
+        }
+        let steers: Vec<String> = {
+            let mut queue = opts.steers.lock().unwrap();
+            queue.drain(..).collect()
+        };
+        for text in steers {
+            if text.trim().is_empty() {
+                continue;
+            }
+            store.append_message(session_id, |id, t| {
+                user_message(text.clone(), Vec::new(), id, t)
+            })?;
         }
         let limit_reached = opts.max_steps.is_some_and(|m| step >= m);
         if let Some(ceiling) = opts.compaction.ceiling() {
@@ -556,6 +573,16 @@ async fn run_turn_inner(
                 oc_store::synthetic_message(&hooks::system_reminder(&reason), id, t)
             })?;
             break Outcome::Succeeded;
+        }
+        if !has_calls
+            && !limit_reached
+            && !opts.abort.load(Ordering::Relaxed)
+            && !opts.steers.lock().unwrap().is_empty()
+        {
+            // A steer that landed while this answer was streaming: another step
+            // reads it instead of dropping it on the floor.
+            step += 1;
+            continue;
         }
         if !has_calls || limit_reached || opts.abort.load(Ordering::Relaxed) {
             if opts.abort.load(Ordering::Relaxed) {
@@ -1261,6 +1288,57 @@ mod tests {
             self.requests.lock().unwrap().push(body);
             if let Some(err) = &self.fail_with {
                 return Err(err.clone());
+            }
+            self.responses
+                .lock()
+                .unwrap()
+                .pop()
+                .ok_or_else(|| ProviderError::Malformed("script exhausted".into()))
+        }
+    }
+
+    /// A transport that pushes a steer into the queue while the first request
+    /// is in flight, the way a concurrent steer request would.
+    struct SteerScripted {
+        steers: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+        responses: std::sync::Mutex<Vec<serde_json::Value>>,
+        requests: std::sync::Mutex<Vec<serde_json::Value>>,
+    }
+
+    impl SteerScripted {
+        fn new(
+            steers: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+            responses: Vec<serde_json::Value>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                steers,
+                responses: std::sync::Mutex::new(responses),
+                requests: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+        fn requests(&self) -> Vec<serde_json::Value> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl Transport for SteerScripted {
+        async fn post_json(
+            &self,
+            _url: &str,
+            _headers: Vec<(String, String)>,
+            body: serde_json::Value,
+        ) -> Result<serde_json::Value, ProviderError> {
+            let seen = {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(body);
+                requests.len()
+            };
+            if seen == 1 {
+                self.steers
+                    .lock()
+                    .unwrap()
+                    .push_back("steer: read the config instead".into());
             }
             self.responses
                 .lock()
@@ -2001,6 +2079,87 @@ mod tests {
             .unwrap();
         assert_eq!(out.outcome, Outcome::Interrupted);
         let _ = &client; // scripted transport was empty: any call would fail the test via script exhaustion
+    }
+
+    #[tokio::test]
+    async fn steer_queued_during_step_reaches_the_next_request() {
+        let (dir, store, sid) = session();
+        let steers: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let transport = SteerScripted::new(
+            steers.clone(),
+            vec![
+                openai_text("done"),
+                openai_tool_call("call_1", "write", r#"{"path":"note.txt","content":"hi"}"#),
+            ],
+        );
+        let client = Client::with_transport(
+            oc_provider::Endpoint {
+                protocol: oc_provider::Protocol::OpenAI,
+                base_url: "http://mock/v1".into(),
+                api_key: None,
+            },
+            transport.clone(),
+        );
+        let o = RunOptions {
+            steers: steers.clone(),
+            ..opts()
+        };
+        let out = prompt(
+            &store,
+            &Registry::builtin(dir.path()),
+            &client,
+            &sid,
+            model(),
+            "write note.txt",
+            &o,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.outcome, Outcome::Succeeded);
+        assert!(steers.lock().unwrap().is_empty());
+        let second = &transport.requests()[1];
+        let last = second["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["role"], "user");
+        assert_eq!(last["content"], "steer: read the config instead");
+    }
+
+    #[tokio::test]
+    async fn steer_arriving_with_no_tool_calls_runs_another_step() {
+        let (dir, store, sid) = session();
+        let steers: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let transport = SteerScripted::new(
+            steers.clone(),
+            vec![openai_text("all done"), openai_text("working")],
+        );
+        let client = Client::with_transport(
+            oc_provider::Endpoint {
+                protocol: oc_provider::Protocol::OpenAI,
+                base_url: "http://mock/v1".into(),
+                api_key: None,
+            },
+            transport.clone(),
+        );
+        let o = RunOptions {
+            steers: steers.clone(),
+            ..opts()
+        };
+        let out = prompt(
+            &store,
+            &Registry::builtin(dir.path()),
+            &client,
+            &sid,
+            model(),
+            "go",
+            &o,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.outcome, Outcome::Succeeded);
+        assert_eq!(out.text.as_deref(), Some("all done"));
+        assert_eq!(transport.requests().len(), 2);
+        assert!(steers.lock().unwrap().is_empty());
     }
 
     #[test]
