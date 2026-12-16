@@ -3,7 +3,8 @@
 //! `GET/POST /api/session`, `GET/PATCH/DELETE /api/session/:id`,
 //! `GET /api/session/active`, `POST /api/session/:id/synthetic`,
 //! `POST /api/session/:id/message` (the full agent turn — the port of
-//! `session.prompt`), `POST /api/session/:id/abort`, message listing, and
+//! `session.prompt`), `POST /api/session/:id/abort`, `POST /api/session/:id/steer`
+//! (mid-turn steering), message listing, and
 //! an SSE event feed. `/health` is a rebuild extra.
 
 use std::collections::HashMap;
@@ -40,6 +41,11 @@ struct AppState {
     permissions: oc_permission::Ruleset,
     /// One abort flag per running session (`session.abort`).
     aborts: Arc<std::sync::Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// One steer queue per running session (`session.steer`), drained by the
+    /// runner between steps.
+    steers: Arc<
+        std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<std::collections::VecDeque<String>>>>>,
+    >,
 }
 
 #[tokio::main]
@@ -70,6 +76,7 @@ async fn main() {
         max_steps: oc_agent::max_steps_from_env(),
         permissions: oc_agent::permissions_from_env(),
         aborts: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        steers: Arc::new(std::sync::Mutex::new(HashMap::new())),
     };
     let bind = std::env::var("OC_BIND").unwrap_or_else(|_| DEFAULT_BIND.into());
     let addr: SocketAddr = bind
@@ -102,6 +109,7 @@ fn router(state: AppState) -> Router {
             get(session_messages).post(session_prompt),
         )
         .route("/api/session/{sessionID}/abort", post(session_abort))
+        .route("/api/session/{sessionID}/steer", post(session_steer))
         .route(
             "/api/session/{sessionID}/synthetic",
             post(session_synthetic),
@@ -281,6 +289,7 @@ async fn session_prompt(
         model.id = mid.clone();
     }
     let abort = Arc::new(AtomicBool::new(false));
+    let steers = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     st.store.get_session(&id).map_err(ApiError::from)?;
     {
         let mut active = st.aborts.lock().unwrap();
@@ -293,6 +302,7 @@ async fn session_prompt(
         }
         active.insert(id.clone(), abort.clone());
     }
+    st.steers.lock().unwrap().insert(id.clone(), steers.clone());
     let observer = {
         let bus = st.bus.clone();
         let session_id = id.clone();
@@ -346,6 +356,7 @@ async fn session_prompt(
         agent: "build".into(),
         max_steps: st.max_steps,
         abort,
+        steers,
         permissions: st.permissions.clone(),
         observer,
         compaction: oc_agent::compaction::Settings::from_env(),
@@ -364,6 +375,7 @@ async fn session_prompt(
     let result =
         oc_agent::prompt(&st.store, &registry, &client, &id, model, &body.text, &opts).await;
     st.aborts.lock().unwrap().remove(&id);
+    st.steers.lock().unwrap().remove(&id);
     let output = result.map_err(|e| ApiError::Agent(e.to_string()))?;
     let msgs = st.store.messages(&id).map_err(ApiError::from)?;
     for m in &msgs {
@@ -404,6 +416,57 @@ async fn session_abort(
         .map(|flag| flag.store(true, Ordering::Relaxed))
         .is_some();
     Json(serde_json::json!({ "id": id, "aborted": fired }))
+}
+
+#[derive(serde::Deserialize)]
+struct SteerBody {
+    text: String,
+}
+
+/// `session.steer` — queue text for the running turn; the runner appends it to
+/// the conversation before its next step. An idle session has nothing to steer.
+async fn session_steer(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SteerBody>,
+) -> Response {
+    if body.text.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "text must not be empty" })),
+        )
+            .into_response();
+    }
+    let queued = st
+        .steers
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|queue| queue.lock().unwrap().push_back(body.text.clone()));
+    match queued {
+        Some(()) => {
+            st.bus
+                .publish(EventEnvelope::new(
+                    "session.steered",
+                    serde_json::json!({ "sessionID": id, "text": body.text }),
+                ))
+                .ok();
+            (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "id": id, "steered": true })),
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "id": id,
+                "steered": false,
+                "error": "session is not running",
+            })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -531,6 +594,7 @@ mod tests {
             max_steps: None,
             permissions: oc_permission::Ruleset::default(),
             aborts: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            steers: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -654,6 +718,175 @@ mod tests {
         // Once the turn is over there is nothing left to abort.
         let again = session_abort(State(state.clone()), Path(info.id.clone())).await;
         assert_eq!(again.0["aborted"], false);
+        provider.abort();
+    }
+
+    fn steer_request(id: &str, text: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/session/{id}/steer"))
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({ "text": text }).to_string()))
+            .unwrap()
+    }
+
+    fn prompt_request(id: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/session/{id}/message"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"text":"work"}"#))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn steer_rejects_blank_text_and_idle_sessions() {
+        let state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let info = state
+            .store
+            .create_session(CreateInput {
+                title: None,
+                parent_id: None,
+                agent: None,
+                model: None,
+                directory: dir.path().display().to_string(),
+                project_id: "global".into(),
+            })
+            .unwrap();
+        let app = router(state.clone());
+        let idle = app
+            .clone()
+            .oneshot(steer_request(&info.id, "look here"))
+            .await
+            .unwrap();
+        assert_eq!(idle.status(), StatusCode::CONFLICT);
+        let conflict = json_body(idle).await;
+        assert_eq!(conflict["steered"], false);
+        assert_eq!(conflict["error"], "session is not running");
+        assert_eq!(
+            app.oneshot(steer_request(&info.id, "   "))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(state.steers.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn steer_reaches_the_running_turn() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handler = {
+            let gate = gate.clone();
+            let calls = calls.clone();
+            move || {
+                let gate = gate.clone();
+                let calls = calls.clone();
+                async move {
+                    // The first call parks until the test steers, so the steer
+                    // lands while the turn is running.
+                    if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                        gate.notified().await;
+                    }
+                    let text = if calls.load(std::sync::atomic::Ordering::Relaxed) == 2 {
+                        "done"
+                    } else {
+                        "working"
+                    };
+                    let sse = format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        serde_json::json!({
+                            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": "stop"}],
+                            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                        })
+                    );
+                    Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from(sse))
+                        .unwrap()
+                }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let provider = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route("/v1/chat/completions", post(handler)),
+            )
+            .await
+            .unwrap();
+        });
+        let mut state = test_state();
+        state.client = Arc::new(Client::new(oc_provider::Endpoint {
+            protocol: oc_provider::Protocol::OpenAI,
+            base_url: format!("http://{addr}/v1"),
+            api_key: None,
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let info = state
+            .store
+            .create_session(CreateInput {
+                title: None,
+                parent_id: None,
+                agent: None,
+                model: None,
+                directory: dir.path().display().to_string(),
+                project_id: "global".into(),
+            })
+            .unwrap();
+        let mut events = state.bus.subscribe();
+        let app = router(state.clone());
+        let running = tokio::spawn(app.clone().oneshot(prompt_request(&info.id)));
+        // The first model call is parked, so the queue exists and the turn is
+        // still running when the steer lands.
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while calls.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let steered = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            app.clone().oneshot(steer_request(&info.id, "read the config instead")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(steered.status(), StatusCode::ACCEPTED);
+        assert_eq!(json_body(steered).await["steered"], true);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.kind == "session.steered" {
+                    return event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(event.properties["sessionID"], info.id);
+        assert_eq!(event.properties["text"], "read the config instead");
+        gate.notify_one();
+        let response = tokio::time::timeout(std::time::Duration::from_secs(3), running)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let body = json_body(response).await;
+        assert_eq!(body["output"]["outcome"], "succeeded");
+        assert_eq!(body["output"]["text"], "done");
+        assert_eq!(body["output"]["steps"], 2);
+        let msgs = state.store.messages(&info.id).unwrap();
+        assert!(msgs.iter().any(|m| matches!(
+            m,
+            Message::User(u) if u.text == "read the config instead"
+        )));
+        assert!(state.steers.lock().unwrap().is_empty());
+        assert!(state.aborts.lock().unwrap().is_empty());
         provider.abort();
     }
 
