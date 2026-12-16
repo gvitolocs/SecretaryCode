@@ -80,7 +80,11 @@ pub fn parse(file: &Path, source: AgentSource, plugin: Option<&str>) -> Option<A
         max_turns: fm.str_field("maxTurns").and_then(|v| v.parse().ok()),
         skills: fm.list_field("skills").unwrap_or_default(),
         // "Ignored for plugin subagents"
-        hooks: if is_plugin { None } else { fm.get("hooks").filter(|h| h.is_object()).cloned() },
+        hooks: if is_plugin {
+            None
+        } else {
+            fm.get("hooks").filter(|h| h.is_object()).cloned()
+        },
         omit_claude_md: fm.bool_field("omitClaudeMd").unwrap_or(false),
     })
 }
@@ -95,7 +99,8 @@ pub fn load(env: &ClaudeEnv, plugins: &[Plugin]) -> Vec<AgentDef> {
     };
     // Project: cwd first, so the closest definition wins.
     for dir in env.up_to_repo_root() {
-        if crate::paths::normalize(&dir.join(".claude")) == crate::paths::normalize(&env.config_dir) {
+        if crate::paths::normalize(&dir.join(".claude")) == crate::paths::normalize(&env.config_dir)
+        {
             continue;
         }
         let mut files = Vec::new();
@@ -140,13 +145,28 @@ pub fn resolve_tools(def: &AgentDef, registry: &[String]) -> (Option<Vec<String>
             };
             let re = format!("^{}$", regex::escape(&pat).replace(r"\*", ".*"));
             let re = regex::Regex::new(&re).ok();
-            return registry.iter().filter(|n| re.as_ref().is_some_and(|r| r.is_match(n))).cloned().collect();
+            return registry
+                .iter()
+                .filter(|n| re.as_ref().is_some_and(|r| r.is_match(n)))
+                .cloned()
+                .collect();
         }
-        crate::toolmap::oc_name(tool).filter(|n| registry.contains(n)).into_iter().collect()
+        crate::toolmap::oc_name(tool)
+            .filter(|n| registry.contains(n))
+            .into_iter()
+            .collect()
     };
-    let denied: Vec<String> = def.disallowed_tools.iter().flat_map(|e| expand(e)).collect();
+    let denied: Vec<String> = def
+        .disallowed_tools
+        .iter()
+        .flat_map(|e| expand(e))
+        .collect();
     let allowed = def.tools.as_ref().map(|list| {
-        let mut v: Vec<String> = list.iter().flat_map(|e| expand(e)).filter(|n| !denied.contains(n)).collect();
+        let mut v: Vec<String> = list
+            .iter()
+            .flat_map(|e| expand(e))
+            .filter(|n| !denied.contains(n))
+            .collect();
         v.dedup();
         v
     });
@@ -169,12 +189,31 @@ mod tests {
         let home = root.join("home");
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
-        write(&home.join(".claude/agents/reviewer.md"), "---\nname: code-reviewer\ndescription: user one\n---\nU");
+        write(
+            &home.join(".claude/agents/reviewer.md"),
+            "---\nname: code-reviewer\ndescription: user one\n---\nU",
+        );
         write(&repo.join(".claude/agents/review/reviewer.md"), "---\nname: code-reviewer\ndescription: Reviews code\ntools: Read, Glob, Grep\nmodel: sonnet\nmaxTurns: 5\n---\nYou are a code reviewer.\n");
-        write(&repo.join("app/.claude/agents/closest.md"), "---\nname: code-reviewer\ndescription: closest\n---\nC");
-        write(&repo.join(".claude/agents/bad.md"), "---\nname: a:b\ndescription: x\n---\n");
-        write(&repo.join(".claude/agents/nodesc.md"), "---\nname: nodesc\n---\n");
-        let env = ClaudeEnv::new(&repo, &home, &home.join(".claude"), &home.join(".claude.json"), None);
+        write(
+            &repo.join("app/.claude/agents/closest.md"),
+            "---\nname: code-reviewer\ndescription: closest\n---\nC",
+        );
+        write(
+            &repo.join(".claude/agents/bad.md"),
+            "---\nname: a:b\ndescription: x\n---\n",
+        );
+        write(
+            &repo.join(".claude/agents/nodesc.md"),
+            "---\nname: nodesc\n---\n",
+        );
+        let env = ClaudeEnv::new(
+            &repo,
+            &home,
+            &home.join(".claude"),
+            &home.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(&root);
         let defs = load(&env, &[]);
         assert_eq!(defs.len(), 1);
         let d = &defs[0];
@@ -182,23 +221,46 @@ mod tests {
         assert_eq!(d.prompt, "You are a code reviewer.");
         assert_eq!(d.max_turns, Some(5));
         assert_eq!(d.model.as_deref(), Some("sonnet"));
-        let env = ClaudeEnv::new(&repo.join("app"), &home, &home.join(".claude"), &home.join(".claude.json"), None);
+        let env = ClaudeEnv::new(
+            &repo.join("app"),
+            &home,
+            &home.join(".claude"),
+            &home.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(&root);
         assert_eq!(load(&env, &[])[0].description, "closest");
     }
 
     #[test]
     fn tool_resolution() {
-        let registry: Vec<String> = ["shell", "read", "glob", "grep", "edit", "write", "mcp__github__get", "mcp__github__put", "mcp__slack__post"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let registry: Vec<String> = [
+            "shell",
+            "read",
+            "glob",
+            "grep",
+            "edit",
+            "write",
+            "mcp__github__get",
+            "mcp__github__put",
+            "mcp__slack__post",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let mut d = AgentDef {
             name: "x".into(),
             description: "d".into(),
             prompt: String::new(),
             file: PathBuf::new(),
             source: AgentSource::Project,
-            tools: Some(vec!["Read".into(), "Grep".into(), "Bash".into(), "mcp__github__*".into(), "NotebookEdit".into()]),
+            tools: Some(vec![
+                "Read".into(),
+                "Grep".into(),
+                "Bash".into(),
+                "mcp__github__*".into(),
+                "NotebookEdit".into(),
+            ]),
             disallowed_tools: vec!["Bash(git push *)".into()],
             model: None,
             max_turns: None,
@@ -207,7 +269,10 @@ mod tests {
             omit_claude_md: false,
         };
         let (allowed, denied) = resolve_tools(&d, &registry);
-        assert_eq!(allowed.unwrap(), vec!["read", "grep", "mcp__github__get", "mcp__github__put"]);
+        assert_eq!(
+            allowed.unwrap(),
+            vec!["read", "grep", "mcp__github__get", "mcp__github__put"]
+        );
         assert_eq!(denied, vec!["shell"]);
         d.tools = None;
         d.disallowed_tools = vec!["mcp__github".into()];

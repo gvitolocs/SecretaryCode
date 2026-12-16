@@ -132,6 +132,9 @@ impl Memory {
             return m;
         }
         let user_md = env.config_dir.join("CLAUDE.md");
+        let user_dot_claude = normalize(&env.home.join(".claude"));
+        let config_dir_norm = normalize(&env.config_dir);
+        let user_md_norm = normalize(&user_md);
         m.add_file(&user_md, Scope::User);
         m.add_rules_dir(&env.config_dir.join("rules"), Scope::UserRule, &env.cwd);
 
@@ -139,9 +142,11 @@ impl Memory {
         // CLAUDE.md files of the project kind in the cwd or above decide
         // whether AGENTS.md loads; the user's own file does not count.
         let has_claude_md = ancestors.iter().any(|d| {
-            [d.join("CLAUDE.md"), d.join(".claude/CLAUDE.md"), d.join("CLAUDE.local.md")]
-                .iter()
-                .any(|p| p.is_file() && normalize(p) != normalize(&user_md))
+            let dot_md = d.join(".claude/CLAUDE.md");
+            let is_project_file = |p: &PathBuf| p.is_file() && normalize(p) != user_md_norm;
+            is_project_file(&d.join("CLAUDE.md"))
+                || is_project_file(&d.join("CLAUDE.local.md"))
+                || (normalize(&d.join(".claude")) != user_dot_claude && is_project_file(&dot_md))
         });
         let (claude, agents) = match opts.instruction_files {
             InstructionFiles::ClaudeMdOrAgentsMd => (true, !has_claude_md),
@@ -151,10 +156,12 @@ impl Memory {
         };
         m.agents_mode = agents;
         for dir in &ancestors {
+            let dot_claude = normalize(&dir.join(".claude"));
+            let is_user_claude_dir = dot_claude == config_dir_norm || dot_claude == user_dot_claude;
             if claude {
                 m.add_file(&dir.join("CLAUDE.md"), Scope::Project);
-                m.add_file(&dir.join(".claude/CLAUDE.md"), Scope::Project);
-                if normalize(&dir.join(".claude")) != normalize(&env.config_dir) {
+                if !is_user_claude_dir {
+                    m.add_file(&dir.join(".claude/CLAUDE.md"), Scope::Project);
                     m.add_rules_dir(&dir.join(".claude/rules"), Scope::ProjectRule, dir);
                 }
             }
@@ -180,7 +187,11 @@ impl Memory {
         let path = normalize(path);
         let before = self.files.len();
         if path.starts_with(&self.cwd) && path != self.cwd {
-            let dir = if path.is_dir() { path.clone() } else { path.parent().map(Path::to_path_buf).unwrap_or_default() };
+            let dir = if path.is_dir() {
+                path.clone()
+            } else {
+                path.parent().map(Path::to_path_buf).unwrap_or_default()
+            };
             let mut dirs: Vec<PathBuf> = dir
                 .ancestors()
                 .take_while(|d| d.starts_with(&self.cwd) && *d != self.cwd)
@@ -244,7 +255,11 @@ impl Memory {
         if !imports.is_empty() {
             content.push_str(&imports);
         }
-        self.files.push(MemoryFile { path, scope, content });
+        self.files.push(MemoryFile {
+            path,
+            scope,
+            content,
+        });
     }
 
     /// Rule files, recursively (symlinks followed, cycles cut). A rule with
@@ -266,12 +281,20 @@ impl Memory {
                 continue;
             };
             let fm = frontmatter::split(&text);
-            let body = if fm.present { fm.body.clone() } else { text.clone() };
+            let body = if fm.present {
+                fm.body.clone()
+            } else {
+                text.clone()
+            };
             let mut content = strip_block_comments(&body);
             let mut visited = HashSet::new();
             visited.insert(path.clone());
             content.push_str(&self.expand_imports(&content.clone(), &path, scope, 1, &mut visited));
-            let paths = if fm.error.is_none() { fm.comma_list_field("paths") } else { None };
+            let paths = if fm.error.is_none() {
+                fm.comma_list_field("paths")
+            } else {
+                None
+            };
             self.loaded.insert(key);
             match paths.filter(|p| !p.is_empty()) {
                 Some(globs) => {
@@ -283,7 +306,11 @@ impl Memory {
                         matcher: build_set(&rooted, true),
                     });
                 }
-                None => self.files.push(MemoryFile { path, scope, content }),
+                None => self.files.push(MemoryFile {
+                    path,
+                    scope,
+                    content,
+                }),
             }
         }
     }
@@ -309,7 +336,10 @@ impl Memory {
             if !target.is_file() || visited.contains(&target) || self.excluded(&target, scope) {
                 continue;
             }
-            if !scope.trusted_imports() && !target.starts_with(&self.cwd) && !self.opts.external_imports {
+            if !scope.trusted_imports()
+                && !target.starts_with(&self.cwd)
+                && !self.opts.external_imports
+            {
                 if !self.skipped_imports.contains(&target) {
                     self.skipped_imports.push(target);
                 }
@@ -337,7 +367,14 @@ fn render_files(files: &[MemoryFile]) -> String {
     files
         .iter()
         .filter(|f| !f.content.trim().is_empty())
-        .map(|f| format!("Contents of {} ({}):\n\n{}", f.path.display(), f.scope.label(), f.content.trim_end()))
+        .map(|f| {
+            format!(
+                "Contents of {} ({}):\n\n{}",
+                f.path.display(),
+                f.scope.label(),
+                f.content.trim_end()
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -380,7 +417,10 @@ fn rooted_glob(base: &Path, pattern: &str) -> String {
 fn build_set(patterns: &[String], literal_separator: bool) -> GlobSet {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
-        if let Ok(g) = GlobBuilder::new(p).literal_separator(literal_separator).build() {
+        if let Ok(g) = GlobBuilder::new(p)
+            .literal_separator(literal_separator)
+            .build()
+        {
             b.add(g);
         }
     }
@@ -504,7 +544,11 @@ mod tests {
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let home = root.join("home");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
-        Fx { _dir: dir, root, home }
+        Fx {
+            _dir: dir,
+            root,
+            home,
+        }
     }
 
     fn write(p: &Path, text: &str) {
@@ -513,7 +557,14 @@ mod tests {
     }
 
     fn env(fx: &Fx, cwd: &Path) -> ClaudeEnv {
-        ClaudeEnv::new(cwd, &fx.home, &fx.home.join(".claude"), &fx.home.join(".claude.json"), Some(fx.root.join("managed")))
+        ClaudeEnv::new(
+            cwd,
+            &fx.home,
+            &fx.home.join(".claude"),
+            &fx.home.join(".claude.json"),
+            Some(fx.root.join("managed")),
+        )
+        .with_ancestor_ceiling(&fx.root)
     }
 
     fn order(m: &Memory) -> Vec<String> {
@@ -542,11 +593,25 @@ mod tests {
         let m = Memory::load(&env(&fx, &cwd), MemoryOptions::default());
         assert_eq!(
             order(&m),
-            ["managed", "user", "user rule", "repo", "repo dot", "repo rule", "repo local", "foo", "bar", "bar local"]
+            [
+                "managed",
+                "user",
+                "user rule",
+                "repo",
+                "repo dot",
+                "repo rule",
+                "repo local",
+                "foo",
+                "bar",
+                "bar local"
+            ]
         );
         let text = m.render();
         assert!(text.contains("(project instructions)"));
-        assert!(!text.contains("agents"), "AGENTS.md is skipped when CLAUDE.md exists");
+        assert!(
+            !text.contains("agents"),
+            "AGENTS.md is skipped when CLAUDE.md exists"
+        );
     }
 
     #[test]
@@ -558,10 +623,22 @@ mod tests {
         write(&repo.join(".claude/AGENTS.md"), "agents dot");
         let m = Memory::load(&env(&fx, &repo), MemoryOptions::default());
         assert_eq!(order(&m), ["user", "agents root", "agents dot"]);
-        let m = Memory::load(&env(&fx, &repo), MemoryOptions { instruction_files: InstructionFiles::ClaudeMd, ..Default::default() });
+        let m = Memory::load(
+            &env(&fx, &repo),
+            MemoryOptions {
+                instruction_files: InstructionFiles::ClaudeMd,
+                ..Default::default()
+            },
+        );
         assert_eq!(order(&m), ["user"]);
         write(&repo.join("CLAUDE.md"), "claude");
-        let m = Memory::load(&env(&fx, &repo), MemoryOptions { instruction_files: InstructionFiles::ClaudeMdAndAgentsMd, ..Default::default() });
+        let m = Memory::load(
+            &env(&fx, &repo),
+            MemoryOptions {
+                instruction_files: InstructionFiles::ClaudeMdAndAgentsMd,
+                ..Default::default()
+            },
+        );
         assert_eq!(order(&m), ["user", "claude", "agents root", "agents dot"]);
     }
 
@@ -569,7 +646,10 @@ mod tests {
     fn imports_expand_relative_with_depth_limit() {
         let fx = fx();
         let repo = fx.root.join("repo");
-        write(&repo.join("CLAUDE.md"), "See @docs/a.md and `@ignored.md`.\n```\n@also-ignored.md\n```\n");
+        write(
+            &repo.join("CLAUDE.md"),
+            "See @docs/a.md and `@ignored.md`.\n```\n@also-ignored.md\n```\n",
+        );
         write(&repo.join("docs/a.md"), "A @b.md");
         write(&repo.join("docs/b.md"), "B @c.md");
         write(&repo.join("docs/c.md"), "C @d.md");
@@ -592,13 +672,25 @@ mod tests {
         let repo = fx.root.join("repo");
         write(&repo.join("Design Docs/api.md"), "API conventions");
         write(&fx.home.join("prefs.md"), "my prefs");
-        write(&repo.join("CLAUDE.md"), "- api @Design\\ Docs/api.md\n- mine @~/prefs.md\n- quoted @\"x.md\"\n");
+        write(
+            &repo.join("CLAUDE.md"),
+            "- api @Design\\ Docs/api.md\n- mine @~/prefs.md\n- quoted @\"x.md\"\n",
+        );
         let m = Memory::load(&env(&fx, &repo), MemoryOptions::default());
         let text = m.render();
         assert!(text.contains("API conventions"));
-        assert!(!text.contains("my prefs"), "external imports of project files need approval");
+        assert!(
+            !text.contains("my prefs"),
+            "external imports of project files need approval"
+        );
         assert_eq!(m.skipped_imports, vec![fx.home.join("prefs.md")]);
-        let m = Memory::load(&env(&fx, &repo), MemoryOptions { external_imports: true, ..Default::default() });
+        let m = Memory::load(
+            &env(&fx, &repo),
+            MemoryOptions {
+                external_imports: true,
+                ..Default::default()
+            },
+        );
         assert!(m.render().contains("my prefs"));
         // the user's own file imports without approval
         write(&fx.home.join(".claude/CLAUDE.md"), "@~/prefs.md");
@@ -619,8 +711,14 @@ mod tests {
         let fx = fx();
         let repo = fx.root.join("repo");
         write(&repo.join("CLAUDE.md"), "root");
-        write(&repo.join(".claude/rules/api.md"), "---\npaths:\n  - \"src/api/**/*.ts\"\n---\nAPI RULE\n");
-        write(&repo.join(".claude/rules/md.md"), "---\npaths: \"*.md\"\n---\nMD RULE\n");
+        write(
+            &repo.join(".claude/rules/api.md"),
+            "---\npaths:\n  - \"src/api/**/*.ts\"\n---\nAPI RULE\n",
+        );
+        write(
+            &repo.join(".claude/rules/md.md"),
+            "---\npaths: \"*.md\"\n---\nMD RULE\n",
+        );
         write(&repo.join("pkg/CLAUDE.md"), "PKG");
         let mut m = Memory::load(&env(&fx, &repo), MemoryOptions::default());
         assert_eq!(order(&m), ["root"]);
@@ -628,10 +726,17 @@ mod tests {
         let got = m.on_file_access(&repo.join("src/api/v1/users.ts"));
         assert_eq!(got.len(), 1);
         assert!(got[0].contains("API RULE") && !got[0].contains("paths:"));
-        assert!(m.on_file_access(&repo.join("src/api/v1/users.ts")).is_empty(), "once");
+        assert!(
+            m.on_file_access(&repo.join("src/api/v1/users.ts"))
+                .is_empty(),
+            "once"
+        );
         let got = m.on_file_access(&repo.join("pkg/deep/notes.md"));
         assert!(got.iter().any(|g| g.contains("PKG")));
-        assert!(got.iter().any(|g| g.contains("MD RULE")), "bare patterns match at any depth");
+        assert!(
+            got.iter().any(|g| g.contains("MD RULE")),
+            "bare patterns match at any depth"
+        );
     }
 
     #[test]
@@ -642,7 +747,10 @@ mod tests {
         write(&fx.root.join("CLAUDE.md"), "monorepo");
         write(&repo.join("CLAUDE.md"), "repo");
         let opts = MemoryOptions {
-            excludes: vec![format!("{}/CLAUDE.md", fx.root.display()), "**/managed/CLAUDE.md".into()],
+            excludes: vec![
+                format!("{}/CLAUDE.md", fx.root.display()),
+                "**/managed/CLAUDE.md".into(),
+            ],
             ..Default::default()
         };
         let m = Memory::load(&env(&fx, &repo), opts);
@@ -650,8 +758,61 @@ mod tests {
     }
 
     #[test]
+    fn ancestor_ceiling_blocks_host_files_above_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(dir.path()).unwrap();
+        write(&outer.join("CLAUDE.md"), "host root");
+        write(&outer.join(".claude/CLAUDE.md"), "host user");
+        let inner = outer.join("sandbox");
+        let repo = inner.join("repo");
+        let home = inner.join("home");
+        write(&repo.join("CLAUDE.md"), "repo");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let env = ClaudeEnv::new(
+            &repo,
+            &home,
+            &home.join(".claude"),
+            &home.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(&inner);
+        let m = Memory::load(&env, MemoryOptions::default());
+        assert_eq!(order(&m), ["repo"]);
+    }
+
+    #[test]
+    fn home_dot_claude_not_loaded_as_project_when_config_dir_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let home = base.join("home");
+        write(&home.join(".claude/CLAUDE.md"), "host user");
+        write(&home.join("sub/repo/CLAUDE.md"), "repo");
+        let config_dir = base.join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let env = ClaudeEnv::new(
+            &home.join("sub/repo"),
+            &home,
+            &config_dir,
+            &config_dir.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(&home);
+        let m = Memory::load(&env, MemoryOptions::default());
+        assert_eq!(order(&m), ["repo"]);
+        assert!(
+            !m.files
+                .iter()
+                .any(|f| f.path == home.join(".claude/CLAUDE.md")),
+            "the host user file is not a project file"
+        );
+    }
+
+    #[test]
     fn import_parser_edge_cases() {
-        assert_eq!(import_paths("See @README for x and @package.json."), vec!["README", "package.json"]);
+        assert_eq!(
+            import_paths("See @README for x and @package.json."),
+            vec!["README", "package.json"]
+        );
         assert_eq!(import_paths("mail me@example.com"), Vec::<String>::new());
         assert_eq!(import_paths("(@docs/x.md)"), vec!["docs/x.md"]);
     }

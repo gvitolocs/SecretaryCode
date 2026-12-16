@@ -53,12 +53,27 @@ pub struct Skill {
 }
 
 impl Skill {
-    fn from_text(name: String, text: &str, dir: &Path, file: Option<PathBuf>, is_command: bool, source: SkillSource) -> Self {
+    fn from_text(
+        name: String,
+        text: &str,
+        dir: &Path,
+        file: Option<PathBuf>,
+        is_command: bool,
+        source: SkillSource,
+    ) -> Self {
         let fm = frontmatter::split(text);
-        let body = if fm.present { fm.body.clone() } else { text.to_string() };
-        let mut description = fm
-            .str_field("description")
-            .unwrap_or_else(|| body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string());
+        let body = if fm.present {
+            fm.body.clone()
+        } else {
+            text.to_string()
+        };
+        let mut description = fm.str_field("description").unwrap_or_else(|| {
+            body.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_string()
+        });
         if let Some(when) = fm.str_field("when_to_use") {
             description = format!("{description} {when}");
         }
@@ -103,7 +118,11 @@ fn valid_name(name: &str) -> bool {
         && !name.contains(['<', '>'])
         && !name.contains("  ")
         && name.trim() == name
-        && name.chars().all(|c| !c.is_control() && (c == ' ' || !c.is_whitespace()) && !('\u{200b}'..='\u{200f}').contains(&c))
+        && name.chars().all(|c| {
+            !c.is_control()
+                && (c == ' ' || !c.is_whitespace())
+                && !('\u{200b}'..='\u{200f}').contains(&c)
+        })
 }
 
 impl Catalog {
@@ -115,15 +134,23 @@ impl Catalog {
         }
         c.add_skill_dir(&env.config_dir.join("skills"), SkillSource::Personal, None);
         for dir in env.up_to_repo_root() {
-            if crate::paths::normalize(&dir.join(".claude")) == crate::paths::normalize(&env.config_dir) {
+            if crate::paths::normalize(&dir.join(".claude"))
+                == crate::paths::normalize(&env.config_dir)
+            {
                 continue;
             }
             c.add_skill_dir(&dir.join(".claude/skills"), SkillSource::Project, None);
         }
         // Commands lose to skills of the same name.
-        c.add_command_dir(&env.config_dir.join("commands"), SkillSource::Personal, None);
+        c.add_command_dir(
+            &env.config_dir.join("commands"),
+            SkillSource::Personal,
+            None,
+        );
         for dir in env.up_to_repo_root() {
-            if crate::paths::normalize(&dir.join(".claude")) == crate::paths::normalize(&env.config_dir) {
+            if crate::paths::normalize(&dir.join(".claude"))
+                == crate::paths::normalize(&env.config_dir)
+            {
                 continue;
             }
             c.add_command_dir(&dir.join(".claude/commands"), SkillSource::Project, None);
@@ -137,7 +164,17 @@ impl Catalog {
                 if let Ok(text) = std::fs::read_to_string(file) {
                     let fm = frontmatter::split(&text);
                     let short = fm.str_field("name").unwrap_or_else(|| p.name.clone());
-                    c.push_plugin(Skill::from_text(short, &text, &p.root, Some(file.clone()), false, SkillSource::Plugin), p);
+                    c.push_plugin(
+                        Skill::from_text(
+                            short,
+                            &text,
+                            &p.root,
+                            Some(file.clone()),
+                            false,
+                            SkillSource::Plugin,
+                        ),
+                        p,
+                    );
                 }
             }
             for d in &p.command_dirs {
@@ -149,8 +186,19 @@ impl Catalog {
                     (None, Some(t)) => t.clone(),
                     _ => continue,
                 };
-                let dir = cmd.file.as_ref().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or(p.root.clone());
-                let mut s = Skill::from_text(cmd.name.clone(), &text, &dir, cmd.file.clone(), true, SkillSource::Plugin);
+                let dir = cmd
+                    .file
+                    .as_ref()
+                    .and_then(|f| f.parent().map(Path::to_path_buf))
+                    .unwrap_or(p.root.clone());
+                let mut s = Skill::from_text(
+                    cmd.name.clone(),
+                    &text,
+                    &dir,
+                    cmd.file.clone(),
+                    true,
+                    SkillSource::Plugin,
+                );
                 if let Some(d) = &cmd.description {
                     s.description = d.clone();
                 }
@@ -167,17 +215,26 @@ impl Catalog {
     }
 
     fn taken(&self, name: &str) -> bool {
-        self.skills.iter().any(|s| s.name == name || s.aliases.iter().any(|a| a == name))
+        self.skills
+            .iter()
+            .any(|s| s.name == name || s.aliases.iter().any(|a| a == name))
     }
 
     fn add_skill_dir(&mut self, dir: &Path, source: SkillSource, plugin: Option<&Plugin>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
-        let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.join("SKILL.md").is_file()).collect();
+        let mut folders: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("SKILL.md").is_file())
+            .collect();
         folders.sort();
         for folder in folders {
-            let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let folder_name = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if plugin.is_none() && !valid_name(&folder_name) {
                 continue;
             }
@@ -190,8 +247,12 @@ impl Catalog {
                 continue; // two locations pointing at one target load once
             }
             let fm = frontmatter::split(&text);
-            let short = fm.str_field("name").filter(|n| valid_name(n)).unwrap_or(folder_name.clone());
-            let mut skill = Skill::from_text(short.clone(), &text, &real, Some(file), false, source);
+            let short = fm
+                .str_field("name")
+                .filter(|n| valid_name(n))
+                .unwrap_or(folder_name.clone());
+            let mut skill =
+                Skill::from_text(short.clone(), &text, &real, Some(file), false, source);
             match plugin {
                 Some(p) => self.push_plugin(skill, p),
                 None => {
@@ -236,7 +297,11 @@ impl Catalog {
     fn push_plugin(&mut self, mut skill: Skill, p: &Plugin) {
         let short = skill.name.clone();
         let prefix = format!("{}:", p.name);
-        skill.name = if short.starts_with(&prefix) { short.clone() } else { format!("{prefix}{short}") };
+        skill.name = if short.starts_with(&prefix) {
+            short.clone()
+        } else {
+            format!("{prefix}{short}")
+        };
         let bare = skill.name.trim_start_matches(&prefix).to_string();
         if !self.taken(&bare) {
             skill.aliases.push(bare);
@@ -249,10 +314,11 @@ impl Catalog {
 
     pub fn find(&self, name: &str) -> Option<&Skill> {
         let name = name.trim_start_matches('/');
-        self.skills
-            .iter()
-            .find(|s| s.name == name)
-            .or_else(|| self.skills.iter().find(|s| s.aliases.iter().any(|a| a == name)))
+        self.skills.iter().find(|s| s.name == name).or_else(|| {
+            self.skills
+                .iter()
+                .find(|s| s.aliases.iter().any(|a| a == name))
+        })
     }
 
     /// What the model sees: the skills it may invoke, one per line.
@@ -296,7 +362,9 @@ pub fn split_args(args: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') if matches!(chars.peek(), Some('"') | Some('\\')) => cur.push(chars.next().unwrap_or('\\')),
+            (Some('"'), '\\') if matches!(chars.peek(), Some('"') | Some('\\')) => {
+                cur.push(chars.next().unwrap_or('\\'))
+            }
             (Some(_), c) => cur.push(c),
             (None, '"') | (None, '\'') => {
                 quote = Some(c);
@@ -346,7 +414,11 @@ pub fn render(skill: &Skill, args: &str, vars: &RenderVars) -> String {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() && chars[i + 1] == '$' && (i == 0 || chars[i - 1] != '\\') {
+        if c == '\\'
+            && i + 1 < chars.len()
+            && chars[i + 1] == '$'
+            && (i == 0 || chars[i - 1] != '\\')
+        {
             if let Some((_, len)) = placeholder_at(&chars, i + 1, &skill.arguments) {
                 out.extend(&chars[i + 1..i + 1 + len]);
                 i += 1 + len;
@@ -386,7 +458,10 @@ pub fn render(skill: &Skill, args: &str, vars: &RenderVars) -> String {
         ("CLAUDE_SESSION_ID", vars.session_id.to_string()),
         ("CLAUDE_EFFORT", vars.effort.to_string()),
         ("CLAUDE_SKILL_DIR", skill.dir.to_string_lossy().into_owned()),
-        ("CLAUDE_PROJECT_DIR", vars.project_dir.to_string_lossy().into_owned()),
+        (
+            "CLAUDE_PROJECT_DIR",
+            vars.project_dir.to_string_lossy().into_owned(),
+        ),
     ];
     if let Some((_, root, data)) = &skill.plugin {
         subst.push(("CLAUDE_PLUGIN_ROOT", root.to_string_lossy().into_owned()));
@@ -410,7 +485,10 @@ fn placeholder_at(chars: &[char], i: usize, names: &[String]) -> Option<(Placeho
         if let Some(idx) = after.strip_prefix('[') {
             let digits: String = idx.chars().take_while(char::is_ascii_digit).collect();
             if !digits.is_empty() && idx[digits.len()..].starts_with(']') {
-                return Some((Placeholder::Index(digits.parse().ok()?), 1 + 9 + 1 + digits.len() + 1));
+                return Some((
+                    Placeholder::Index(digits.parse().ok()?),
+                    1 + 9 + 1 + digits.len() + 1,
+                ));
             }
         }
         let next = after.chars().next();
@@ -422,7 +500,10 @@ fn placeholder_at(chars: &[char], i: usize, names: &[String]) -> Option<(Placeho
     if !digits.is_empty() {
         return Some((Placeholder::Index(digits.parse().ok()?), 1 + digits.len()));
     }
-    let word: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-').collect();
+    let word: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
     if let Some(pos) = names.iter().position(|n| *n == word) {
         return Some((Placeholder::Named(pos), 1 + word.len()));
     }
@@ -476,8 +557,10 @@ pub fn injected_commands(body: &str) -> Vec<(String, String)> {
 /// Exit 1 is a normal result for search and comparison commands.
 pub fn search_command(cmd: &str) -> bool {
     let first = cmd.split_whitespace().next().unwrap_or("");
-    matches!(first, "grep" | "egrep" | "fgrep" | "rg" | "diff" | "cmp" | "find" | "test" | "[")
-        || cmd.trim_start().starts_with("git diff")
+    matches!(
+        first,
+        "grep" | "egrep" | "fgrep" | "rg" | "diff" | "cmp" | "find" | "test" | "["
+    ) || cmd.trim_start().starts_with("git diff")
 }
 
 #[cfg(test)]
@@ -490,13 +573,24 @@ mod tests {
     }
 
     fn skill(body: &str, arguments: &[&str]) -> Skill {
-        let mut s = Skill::from_text("s".into(), body, Path::new("/skills/s"), None, false, SkillSource::Project);
+        let mut s = Skill::from_text(
+            "s".into(),
+            body,
+            Path::new("/skills/s"),
+            None,
+            false,
+            SkillSource::Project,
+        );
         s.arguments = arguments.iter().map(|a| a.to_string()).collect();
         s
     }
 
     fn vars() -> RenderVars<'static> {
-        RenderVars { session_id: "ses_1", project_dir: Path::new("/proj"), effort: "medium" }
+        RenderVars {
+            session_id: "ses_1",
+            project_dir: Path::new("/proj"),
+            effort: "medium",
+        }
     }
 
     #[test]
@@ -504,18 +598,33 @@ mod tests {
         let s = skill("Fix issue $ARGUMENTS now", &[]);
         assert_eq!(render(&s, "123", &vars()), "Fix issue 123 now");
         let s = skill("Migrate $ARGUMENTS[0] from $1 to $2.", &[]);
-        assert_eq!(render(&s, "SearchBar JavaScript TypeScript", &vars()), "Migrate SearchBar from JavaScript to TypeScript.");
+        assert_eq!(
+            render(&s, "SearchBar JavaScript TypeScript", &vars()),
+            "Migrate SearchBar from JavaScript to TypeScript."
+        );
         let s = skill("A=$0 B=$1 C=$2", &[]);
-        assert_eq!(render(&s, "\"hello world\" second", &vars()), "A=hello world B=second C=$2");
+        assert_eq!(
+            render(&s, "\"hello world\" second", &vars()),
+            "A=hello world B=second C=$2"
+        );
         let s = skill("Issue $issue on $branch", &["issue", "branch"]);
         assert_eq!(render(&s, "42", &vars()), "Issue 42 on ");
         let s = skill("No placeholders.", &[]);
-        assert_eq!(render(&s, "x y", &vars()), "No placeholders.\n\nARGUMENTS: x y");
+        assert_eq!(
+            render(&s, "x y", &vars()),
+            "No placeholders.\n\nARGUMENTS: x y"
+        );
         let s = skill("Costs \\$1.00 for $0", &[]);
         assert_eq!(render(&s, "a", &vars()), "Costs $1.00 for a");
         let s = skill("Summarize $0", &[]);
-        assert_eq!(render(&s, "\"$ARGUMENTS from yesterday\"", &vars()), "Summarize $ARGUMENTS from yesterday");
-        let s = skill("log ${CLAUDE_SESSION_ID} in ${CLAUDE_SKILL_DIR} of ${CLAUDE_PROJECT_DIR}", &[]);
+        assert_eq!(
+            render(&s, "\"$ARGUMENTS from yesterday\"", &vars()),
+            "Summarize $ARGUMENTS from yesterday"
+        );
+        let s = skill(
+            "log ${CLAUDE_SESSION_ID} in ${CLAUDE_SKILL_DIR} of ${CLAUDE_PROJECT_DIR}",
+            &[],
+        );
         assert_eq!(render(&s, "", &vars()), "log ses_1 in /skills/s of /proj");
     }
 
@@ -526,43 +635,98 @@ mod tests {
         let home = root.join("home");
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
-        write(&home.join(".claude/skills/deploy/SKILL.md"), "---\ndescription: personal deploy\n---\nP");
-        write(&repo.join(".claude/skills/deploy/SKILL.md"), "---\ndescription: project deploy\n---\nQ");
-        write(&repo.join(".claude/skills/staging/SKILL.md"), "---\nname: ship\ndescription: Ship it\ndisable-model-invocation: true\n---\nShip");
-        write(&repo.join(".claude/skills/bg/SKILL.md"), "---\ndescription: background knowledge\nuser-invocable: false\n---\nBG");
-        write(&repo.join(".claude/commands/frontend/component.md"), "Make a component $ARGUMENTS");
-        write(&repo.join(".claude/commands/deploy.md"), "command loses to skill");
+        write(
+            &home.join(".claude/skills/deploy/SKILL.md"),
+            "---\ndescription: personal deploy\n---\nP",
+        );
+        write(
+            &repo.join(".claude/skills/deploy/SKILL.md"),
+            "---\ndescription: project deploy\n---\nQ",
+        );
+        write(
+            &repo.join(".claude/skills/staging/SKILL.md"),
+            "---\nname: ship\ndescription: Ship it\ndisable-model-invocation: true\n---\nShip",
+        );
+        write(
+            &repo.join(".claude/skills/bg/SKILL.md"),
+            "---\ndescription: background knowledge\nuser-invocable: false\n---\nBG",
+        );
+        write(
+            &repo.join(".claude/commands/frontend/component.md"),
+            "Make a component $ARGUMENTS",
+        );
+        write(
+            &repo.join(".claude/commands/deploy.md"),
+            "command loses to skill",
+        );
         write(&repo.join("pkg/.keep"), "");
-        let env = ClaudeEnv::new(&repo.join("pkg"), &home, &home.join(".claude"), &home.join(".claude.json"), None);
+        let env = ClaudeEnv::new(
+            &repo.join("pkg"),
+            &home,
+            &home.join(".claude"),
+            &home.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(&root);
         let c = Catalog::load(&env, &[]);
         assert_eq!(c.find("deploy").unwrap().description, "personal deploy");
         assert_eq!(c.find("ship").unwrap().body, "Ship");
-        assert_eq!(c.find("staging").unwrap().name, "ship", "the folder name also invokes it");
-        assert_eq!(c.find("/frontend:component").unwrap().body, "Make a component $ARGUMENTS");
+        assert_eq!(
+            c.find("staging").unwrap().name,
+            "ship",
+            "the folder name also invokes it"
+        );
+        assert_eq!(
+            c.find("/frontend:component").unwrap().body,
+            "Make a component $ARGUMENTS"
+        );
         assert!(c.find("frontend:component").unwrap().is_command);
         let listing = c.listing();
         assert!(listing.contains("- deploy: personal deploy"));
         assert!(listing.contains("- bg: background knowledge"));
-        assert!(!listing.contains("ship"), "disable-model-invocation hides it from the model");
+        assert!(
+            !listing.contains("ship"),
+            "disable-model-invocation hides it from the model"
+        );
         assert!(!c.find("bg").unwrap().user_invocable);
     }
 
     #[test]
     fn description_falls_back_to_first_line() {
-        let s = Skill::from_text("x".into(), "\n\nFirst real line\nmore", Path::new("/"), None, false, SkillSource::Project);
+        let s = Skill::from_text(
+            "x".into(),
+            "\n\nFirst real line\nmore",
+            Path::new("/"),
+            None,
+            false,
+            SkillSource::Project,
+        );
         assert_eq!(s.description, "First real line");
     }
 
     #[test]
     fn injected_command_parsing() {
         let body = "PR: !`gh pr diff` and !`git log -1`\n```!\nnode --version\ngit status --short\n```\n```\n!`not this`\n```\n";
-        let cmds: Vec<String> = injected_commands(body).into_iter().map(|(_, c)| c).collect();
-        assert_eq!(cmds, vec!["gh pr diff", "git log -1", "node --version\ngit status --short"]);
+        let cmds: Vec<String> = injected_commands(body)
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect();
+        assert_eq!(
+            cmds,
+            vec![
+                "gh pr diff",
+                "git log -1",
+                "node --version\ngit status --short"
+            ]
+        );
     }
 
     #[test]
     fn arg_splitting() {
-        assert_eq!(split_args("a \"b c\" 'd e' f\\ g"), vec!["a", "b c", "d e", "f g"]);
+        assert_eq!(
+            split_args("a \"b c\" 'd e' f\\ g"),
+            vec!["a", "b c", "d e", "f g"]
+        );
         assert_eq!(split_args("  "), Vec::<String>::new());
         assert_eq!(split_args("\"\""), vec![""]);
     }

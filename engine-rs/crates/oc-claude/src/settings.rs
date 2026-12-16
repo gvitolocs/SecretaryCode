@@ -59,9 +59,21 @@ impl Settings {
     pub fn load(env: &ClaudeEnv, cli: Option<&str>) -> Self {
         let mut s = Settings::default();
         let project = &env.project_dir;
-        s.read_file(Layer::User, &env.config_dir.join("settings.json"), &env.config_dir);
-        s.read_file(Layer::Project, &project.join(".claude/settings.json"), project);
-        s.read_file(Layer::Local, &project.join(".claude/settings.local.json"), project);
+        s.read_file(
+            Layer::User,
+            &env.config_dir.join("settings.json"),
+            &env.config_dir,
+        );
+        s.read_file(
+            Layer::Project,
+            &project.join(".claude/settings.json"),
+            project,
+        );
+        s.read_file(
+            Layer::Local,
+            &project.join(".claude/settings.local.json"),
+            project,
+        );
         if let Some(raw) = cli.map(str::trim).filter(|r| !r.is_empty()) {
             if raw.starts_with('{') {
                 match serde_json::from_str::<Value>(raw) {
@@ -75,26 +87,34 @@ impl Settings {
                 }
             } else {
                 let path = crate::paths::resolve(raw, &env.cwd, &env.home);
-                let anchor = path.parent().map(Path::to_path_buf).unwrap_or_else(|| env.cwd.clone());
+                let anchor = path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| env.cwd.clone());
                 s.read_file(Layer::Cli, &path, &anchor);
             }
         }
         if let Some(dir) = &env.managed_dir {
             s.read_file(Layer::Managed, &dir.join("managed-settings.json"), &env.cwd);
         }
-        s.merged = s.files.iter().fold(Value::Object(Default::default()), |mut acc, f| {
-            merge(&mut acc, &f.value);
-            acc
-        });
+        s.merged = s
+            .files
+            .iter()
+            .fold(Value::Object(Default::default()), |mut acc, f| {
+                merge(&mut acc, &f.value);
+                acc
+            });
         s
     }
 
     /// From explicit values (tests, embedders), lowest precedence first.
     pub fn from_values(files: Vec<SettingsFile>) -> Self {
-        let merged = files.iter().fold(Value::Object(Default::default()), |mut acc, f| {
-            merge(&mut acc, &f.value);
-            acc
-        });
+        let merged = files
+            .iter()
+            .fold(Value::Object(Default::default()), |mut acc, f| {
+                merge(&mut acc, &f.value);
+                acc
+            });
         Self {
             files,
             merged,
@@ -113,7 +133,9 @@ impl Settings {
                 value,
                 anchor: anchor.to_path_buf(),
             }),
-            Ok(_) => self.errors.push(format!("{}: not a JSON object", path.display())),
+            Ok(_) => self
+                .errors
+                .push(format!("{}: not a JSON object", path.display())),
             Err(e) => self.errors.push(format!("{}: {e}", path.display())),
         }
     }
@@ -135,7 +157,11 @@ impl Settings {
     pub fn strings(&self, dotted: &str) -> Vec<String> {
         self.get(dotted)
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -143,10 +169,10 @@ impl Settings {
     /// with its file's anchor. With `allowManagedPermissionRulesOnly` in
     /// managed settings only managed rules count.
     pub fn permission_rules(&self) -> Rules {
-        let managed_only = self
-            .files
-            .iter()
-            .any(|f| f.layer == Layer::Managed && f.value.pointer("/allowManagedPermissionRulesOnly") == Some(&Value::Bool(true)));
+        let managed_only = self.files.iter().any(|f| {
+            f.layer == Layer::Managed
+                && f.value.pointer("/allowManagedPermissionRulesOnly") == Some(&Value::Bool(true))
+        });
         let mut rules = Rules::default();
         for f in &self.files {
             if managed_only && f.layer != Layer::Managed {
@@ -160,8 +186,16 @@ impl Settings {
                     .unwrap_or_else(|| "--settings".into()),
                 anchor: f.anchor.clone(),
             };
-            for (key, kind) in [("allow", RuleKind::Allow), ("ask", RuleKind::Ask), ("deny", RuleKind::Deny)] {
-                let Some(list) = f.value.pointer(&format!("/permissions/{key}")).and_then(Value::as_array) else {
+            for (key, kind) in [
+                ("allow", RuleKind::Allow),
+                ("ask", RuleKind::Ask),
+                ("deny", RuleKind::Deny),
+            ] {
+                let Some(list) = f
+                    .value
+                    .pointer(&format!("/permissions/{key}"))
+                    .and_then(Value::as_array)
+                else {
                     continue;
                 };
                 for raw in list.iter().filter_map(Value::as_str) {
@@ -195,22 +229,26 @@ impl Settings {
     /// `disableAllHooks` (merged) turns off all but managed hooks; only a
     /// managed `disableAllHooks` turns off managed ones too.
     pub fn hooks(&self) -> Vec<(Layer, Value)> {
-        let managed_off = self
-            .files
-            .iter()
-            .any(|f| f.layer == Layer::Managed && f.value.get("disableAllHooks") == Some(&Value::Bool(true)));
+        let managed_off = self.files.iter().any(|f| {
+            f.layer == Layer::Managed && f.value.get("disableAllHooks") == Some(&Value::Bool(true))
+        });
         let all_off = self.bool("disableAllHooks") == Some(true);
-        let managed_only = self
-            .files
-            .iter()
-            .any(|f| f.layer == Layer::Managed && f.value.get("allowManagedHooksOnly") == Some(&Value::Bool(true)));
+        let managed_only = self.files.iter().any(|f| {
+            f.layer == Layer::Managed
+                && f.value.get("allowManagedHooksOnly") == Some(&Value::Bool(true))
+        });
         self.files
             .iter()
             .filter(|f| match f.layer {
                 Layer::Managed => !managed_off,
                 _ => !all_off && !managed_only,
             })
-            .filter_map(|f| f.value.get("hooks").filter(|h| h.is_object()).map(|h| (f.layer, h.clone())))
+            .filter_map(|f| {
+                f.value
+                    .get("hooks")
+                    .filter(|h| h.is_object())
+                    .map(|h| (f.layer, h.clone()))
+            })
             .collect()
     }
 }
@@ -275,26 +313,50 @@ mod tests {
     #[test]
     fn higher_layers_win_and_lists_merge() {
         let s = Settings::from_values(vec![
-            file(Layer::User, json!({"model": "opus", "env": {"A": "user", "B": "user"}, "permissions": {"allow": ["Bash(ls *)"]}})),
-            file(Layer::Project, json!({"model": "sonnet", "env": {"A": "project"}, "permissions": {"allow": ["Bash(npm *)", "Bash(ls *)"]}})),
-            file(Layer::Local, json!({"env": {"B": "local"}, "spinnerTipsEnabled": false})),
+            file(
+                Layer::User,
+                json!({"model": "opus", "env": {"A": "user", "B": "user"}, "permissions": {"allow": ["Bash(ls *)"]}}),
+            ),
+            file(
+                Layer::Project,
+                json!({"model": "sonnet", "env": {"A": "project"}, "permissions": {"allow": ["Bash(npm *)", "Bash(ls *)"]}}),
+            ),
+            file(
+                Layer::Local,
+                json!({"env": {"B": "local"}, "spinnerTipsEnabled": false}),
+            ),
         ]);
         assert_eq!(s.str("model").as_deref(), Some("sonnet"));
         let env: std::collections::HashMap<_, _> = s.env().into_iter().collect();
         assert_eq!(env["A"], "project");
         assert_eq!(env["B"], "local");
-        assert_eq!(s.strings("permissions.allow"), vec!["Bash(ls *)", "Bash(npm *)"]);
+        assert_eq!(
+            s.strings("permissions.allow"),
+            vec!["Bash(ls *)", "Bash(npm *)"]
+        );
         assert_eq!(s.bool("spinnerTipsEnabled"), Some(false));
     }
 
     #[test]
     fn rules_keep_their_source_anchor() {
-        let mut user = file(Layer::User, json!({"permissions": {"deny": ["Read(/secrets/**)"]}}));
+        let mut user = file(
+            Layer::User,
+            json!({"permissions": {"deny": ["Read(/secrets/**)"]}}),
+        );
         user.anchor = PathBuf::from("/home/u/.claude");
-        let s = Settings::from_values(vec![user, file(Layer::Project, json!({"permissions": {"ask": ["Bash(git push *)"]}}))]);
+        let s = Settings::from_values(vec![
+            user,
+            file(
+                Layer::Project,
+                json!({"permissions": {"ask": ["Bash(git push *)"]}}),
+            ),
+        ]);
         let rules = s.permission_rules();
         assert_eq!(rules.rules.len(), 2);
-        assert_eq!(rules.rules[0].source.anchor, PathBuf::from("/home/u/.claude"));
+        assert_eq!(
+            rules.rules[0].source.anchor,
+            PathBuf::from("/home/u/.claude")
+        );
         assert_eq!(rules.rules[1].kind, RuleKind::Ask);
     }
 
@@ -302,7 +364,10 @@ mod tests {
     fn managed_only_rules() {
         let s = Settings::from_values(vec![
             file(Layer::Project, json!({"permissions": {"allow": ["Bash"]}})),
-            file(Layer::Managed, json!({"allowManagedPermissionRulesOnly": true, "permissions": {"deny": ["WebFetch"]}})),
+            file(
+                Layer::Managed,
+                json!({"allowManagedPermissionRulesOnly": true, "permissions": {"deny": ["WebFetch"]}}),
+            ),
         ]);
         let rules = s.permission_rules();
         assert_eq!(rules.rules.len(), 1);
@@ -320,7 +385,10 @@ mod tests {
         assert_eq!(s.hooks()[0].0, Layer::Managed);
         let s = Settings::from_values(vec![
             file(Layer::User, json!({"hooks": h, "disableAllHooks": true})),
-            file(Layer::Project, json!({"hooks": h, "disableAllHooks": false})),
+            file(
+                Layer::Project,
+                json!({"hooks": h, "disableAllHooks": false}),
+            ),
         ]);
         assert_eq!(s.hooks().len(), 2, "a project false overrides a user true");
     }
@@ -339,10 +407,25 @@ mod tests {
         let project = dir.path().join("proj");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::create_dir_all(project.join(".claude")).unwrap();
-        std::fs::write(home.join(".claude/settings.json"), r#"{"model":"opus","permissions":{"deny":["Read(./.env)"]}}"#).unwrap();
-        std::fs::write(project.join(".claude/settings.json"), r#"{"model":"sonnet"}"#).unwrap();
+        std::fs::write(
+            home.join(".claude/settings.json"),
+            r#"{"model":"opus","permissions":{"deny":["Read(./.env)"]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".claude/settings.json"),
+            r#"{"model":"sonnet"}"#,
+        )
+        .unwrap();
         std::fs::write(project.join(".claude/settings.local.json"), "{ not json").unwrap();
-        let env = ClaudeEnv::new(&project, &home, &home.join(".claude"), &home.join(".claude.json"), None);
+        let env = ClaudeEnv::new(
+            &project,
+            &home,
+            &home.join(".claude"),
+            &home.join(".claude.json"),
+            None,
+        )
+        .with_ancestor_ceiling(dir.path());
         let s = Settings::load(&env, Some(r#"{"model":"haiku"}"#));
         assert_eq!(s.str("model").as_deref(), Some("haiku"));
         assert_eq!(s.errors.len(), 1);
